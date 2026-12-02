@@ -1,11 +1,11 @@
 
-name: Cleanup All Bot Runs
+name: Cleanup Bot and Skipped Runs
 
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Preview without deleting"
+        description: "Preview before deleting"
         type: boolean
         required: true
         default: true
@@ -18,17 +18,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Find and delete bot runs
+      - name: Find and delete selected workflow runs
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run }}
         shell: bash
-
         run: |
           set -euo pipefail
 
-          echo "Fetching all workflow runs..."
+          echo "Fetching workflow runs..."
 
           response=$(gh api --paginate --slurp \
             "repos/$REPO/actions/runs?per_page=100")
@@ -37,7 +36,19 @@ jobs:
             [
               .[].workflow_runs[]
               | select(
-                  (.actor.login // "") | endswith("[bot]")
+                  ((.actor.login // "") | endswith("[bot]"))
+                  or
+                  ((.id | tostring) == "45498294939")
+                  or
+                  ((.id | tostring) == "45097784823")
+                  or
+                  ((.name // "") == "No Response")
+                  or
+                  ((.name // "") == "x1")
+                  or
+                  ((.display_title // "") == "No Response")
+                  or
+                  ((.display_title // "") == "x1")
                 )
               | .id
             ] | unique[]
@@ -64,7 +75,7 @@ jobs:
           done <<< "$run_ids"
 
           echo "=========================="
-          echo "Total matched: $matched"
-          echo "Total deleted: $deleted"
+          echo "Matched: $matched"
+          echo "Deleted: $deleted"
           echo "Dry run: $DRY_RUN"
           echo "Cleanup completed."
