@@ -1,0 +1,71 @@
+
+name: Cleanup Bot Workflow Runs
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview only (no deletion)"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Delete bot workflow runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          page=1
+          deleted=0
+          matched=0
+
+          while true; do
+            response=$(gh api \
+              "repos/$REPO/actions/runs?per_page=100&page=$page")
+
+            count=$(jq '.workflow_runs | length' <<< "$response")
+
+            if [ "$count" -eq 0 ]; then
+              break
+            fi
+
+            ids=$(jq -r '
+              .workflow_runs[]
+              | select(.actor.login == "github-actions[bot]")
+              | .id
+            ' <<< "$response")
+
+            while IFS= read -r id; do
+              [ -z "$id" ] && continue
+
+              matched=$((matched + 1))
+
+              if [ "$DRY_RUN" = "true" ]; then
+                echo "[DRY RUN] Would delete run: $id"
+              else
+                gh api --method DELETE \
+                  "repos/$REPO/actions/runs/$id"
+                echo "Deleted run: $id"
+                deleted=$((deleted + 1))
+              fi
+            done <<< "$ids"
+
+            page=$((page + 1))
+          done
+
+          echo "-----------------------"
+          echo "Matched: $matched"
+          echo "Deleted: $deleted"
+          echo "Dry run: $DRY_RUN"
