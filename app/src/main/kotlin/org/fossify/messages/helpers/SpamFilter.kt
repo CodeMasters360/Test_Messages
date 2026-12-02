@@ -8,6 +8,7 @@ import org.fossify.commons.extensions.getMyContactsCursor
 import org.fossify.commons.extensions.isNumberBlocked
 import org.fossify.commons.helpers.ContactLookupResult
 import org.fossify.commons.helpers.SimpleContactsHelper
+import org.fossify.messages.extensions.config
 import org.fossify.messages.helpers.ReceiverUtils.isMessageFilteredOut
 
 /**
@@ -39,24 +40,31 @@ object SpamFilter {
     }
 
     /**
-     * Checks the sender against the blocked numbers list.
+     * Checks the sender against the blocked numbers and senders.
      *
-     * 1. Android's own check, the one the system dialer and other messaging apps rely on.
-     * 2. The list read by the Fossify Commons library. Its comparison only looks at the last 9
-     *    digits, which misses short codes that arrive with a country code (`100020` vs
+     * 1. The app's own list (Settings > Numbers and senders sent to Spam). This is the list that
+     *    works for text messages: Android drops the texts of the numbers in its own (system)
+     *    blocked list before the app can even see them, so nothing could be moved to Spam.
+     * 2. Android's own check, the one the system dialer and other messaging apps rely on.
+     * 3. The system list read by the Fossify Commons library. Its comparison only looks at the
+     *    last 9 digits, which misses short codes that arrive with a country code (`100020` vs
      *    `+98100020`) and character based sender IDs, so the entries are also compared by
      *    [isInBlockedList].
      */
     fun isSenderBlocked(context: Context, address: String): Boolean {
         if (address.isBlank()) return false
-        if (isBlockedBySystem(context, address)) return true
 
+        return isInBlockedList(address, context.config.blockedSenders) ||
+            isBlockedBySystem(context, address) ||
+            isInSystemBlockedList(context, address)
+    }
+
+    private fun isInSystemBlockedList(context: Context, address: String): Boolean {
         val blockedNumbers = context.getBlockedNumbers()
         if (blockedNumbers.isEmpty()) return false
 
-        if (context.isNumberBlocked(address, blockedNumbers)) return true
-
-        return isInBlockedList(address, blockedNumbers.map { it.number })
+        return context.isNumberBlocked(address, blockedNumbers) ||
+            isInBlockedList(address, blockedNumbers.map { it.number })
     }
 
     private fun isBlockedBySystem(context: Context, address: String): Boolean {

@@ -975,6 +975,14 @@ fun Context.removeAllSpamMessages(callback: (() -> Unit)? = null) {
     }
 }
 
+fun Context.addBlockedSender(sender: String) {
+    config.blockedSenders = config.blockedSenders.plus(sender.trim())
+}
+
+fun Context.removeBlockedSender(sender: String) {
+    config.blockedSenders = config.blockedSenders.minus(sender)
+}
+
 fun Context.deleteConversation(threadId: Long) {
     var uri = Sms.CONTENT_URI
     val selection = "${Sms.THREAD_ID} = ?"
