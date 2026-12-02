@@ -1,13 +1,13 @@
 
-name: Cleanup Bot Workflow Runs
+name: Cleanup All Bot Runs
 
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Preview only (no deletion)"
-        required: true
+        description: "Preview without deleting"
         type: boolean
+        required: true
         default: true
 
 permissions:
@@ -18,54 +18,53 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Delete bot workflow runs
+      - name: Find and delete bot runs
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run }}
         shell: bash
+
         run: |
           set -euo pipefail
 
-          page=1
-          deleted=0
+          echo "Fetching all workflow runs..."
+
+          response=$(gh api --paginate --slurp \
+            "repos/$REPO/actions/runs?per_page=100")
+
+          run_ids=$(jq -r '
+            [
+              .[].workflow_runs[]
+              | select(
+                  (.actor.login // "") | endswith("[bot]")
+                )
+              | .id
+            ] | unique[]
+          ' <<< "$response")
+
           matched=0
+          deleted=0
 
-          while true; do
-            response=$(gh api \
-              "repos/$REPO/actions/runs?per_page=100&page=$page")
+          while IFS= read -r id; do
+            [ -z "$id" ] && continue
 
-            count=$(jq '.workflow_runs | length' <<< "$response")
+            matched=$((matched + 1))
 
-            if [ "$count" -eq 0 ]; then
-              break
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "[PREVIEW] Run ID: $id"
+            else
+              gh api --method DELETE \
+                "repos/$REPO/actions/runs/$id"
+
+              echo "[DELETED] Run ID: $id"
+              deleted=$((deleted + 1))
             fi
 
-            ids=$(jq -r '
-              .workflow_runs[]
-              | select(.actor.login == "github-actions[bot]")
-              | .id
-            ' <<< "$response")
+          done <<< "$run_ids"
 
-            while IFS= read -r id; do
-              [ -z "$id" ] && continue
-
-              matched=$((matched + 1))
-
-              if [ "$DRY_RUN" = "true" ]; then
-                echo "[DRY RUN] Would delete run: $id"
-              else
-                gh api --method DELETE \
-                  "repos/$REPO/actions/runs/$id"
-                echo "Deleted run: $id"
-                deleted=$((deleted + 1))
-              fi
-            done <<< "$ids"
-
-            page=$((page + 1))
-          done
-
-          echo "-----------------------"
-          echo "Matched: $matched"
-          echo "Deleted: $deleted"
+          echo "=========================="
+          echo "Total matched: $matched"
+          echo "Total deleted: $deleted"
           echo "Dry run: $DRY_RUN"
+          echo "Cleanup completed."
