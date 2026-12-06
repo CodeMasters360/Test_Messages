@@ -6,10 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- Added a Spam folder: received messages detected as spam (blocked numbers, blocked keywords, unknown numbers) are now kept there as separate messages, newest first and with their sender, silently and without a notification, instead of being discarded. Only the message is moved, not the whole conversation, and messages you send are never treated as spam
-- Added an option to turn the Spam folder off and discard blocked messages like before
-- Character based sender names (e.g. `Google`) can be blocked case-insensitively, `*` works as a wildcard (e.g. `AD-*`)
-- The app has its own name (Messages Shield) and application id, so it can be installed next to the official Fossify Messages
+- Added a Spam folder: received messages detected as spam (blocked keywords, blocked senders or unknown numbers) are kept there as separate messages, newest first and with their sender, instead of being discarded. They don't create a conversation and don't show a notification ([#59])
+- Added a setting to turn the Spam folder off and discard blocked messages like before ([#59])
+- Added a "Blocked senders" list with numbers and sender names such as `Google`, matched regardless of letter case or country code, with `*` as a wildcard. "Block number" in a conversation now adds the number to this list, because Android discards the texts of numbers in its own blocked list before the app can receive them ([#59])
+
+### Fixed
+- Fixed the conversation menu offering "Block number" for a number that is already blocked, it now shows "Unblock number"
 
 ## [1.10.3] - 2026-11-09
 ### Changed
@@ -262,6 +264,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [#41]: https://github.com/FossifyOrg/Messages/issues/41
 [#45]: https://github.com/FossifyOrg/Messages/issues/45
 [#52]: https://github.com/FossifyOrg/Messages/issues/52
+[#59]: https://github.com/FossifyOrg/Messages/issues/59
 [#70]: https://github.com/FossifyOrg/Messages/issues/70
 [#75]: https://github.com/FossifyOrg/Messages/issues/75
 [#82]: https://github.com/FossifyOrg/Messages/issues/82

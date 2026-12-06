@@ -10,6 +10,5 @@ on:
 
 jobs:
   call-image-minimizer-workflow:
-    if: github.repository_owner == 'FossifyOrg'
     uses: FossifyOrg/.github/.github/workflows/image-minimizer.yml@main
     secrets: inherit

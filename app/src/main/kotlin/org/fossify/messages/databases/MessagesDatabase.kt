@@ -33,7 +33,7 @@ import org.fossify.messages.models.SpamMessage
         Draft::class,
         SpamMessage::class
     ],
-    version = 13
+    version = 12
 )
 @TypeConverters(Converters::class)
 abstract class MessagesDatabase : RoomDatabase() {
@@ -74,7 +74,6 @@ abstract class MessagesDatabase : RoomDatabase() {
                             .addMigrations(MIGRATION_9_10)
                             .addMigrations(MIGRATION_10_11)
                             .addMigrations(MIGRATION_11_12)
-                            .addMigrations(MIGRATION_12_13)
                             .build()
                     }
                 }
@@ -185,25 +184,6 @@ abstract class MessagesDatabase : RoomDatabase() {
         private val MIGRATION_11_12 = object : Migration(11, 12) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.apply {
-                    execSQL(
-                        "CREATE TABLE IF NOT EXISTS `spam_conversations` " +
-                            "(`thread_id` INTEGER NOT NULL, `marked_ts` INTEGER NOT NULL, " +
-                            "PRIMARY KEY(`thread_id`))"
-                    )
-                    execSQL(
-                        "CREATE UNIQUE INDEX IF NOT EXISTS `index_spam_conversations_thread_id` " +
-                            "ON `spam_conversations` (`thread_id`)"
-                    )
-                }
-            }
-        }
-
-        // The first version of the Spam folder kept whole conversations. Spam is now stored
-        // message by message, so that old table is replaced.
-        private val MIGRATION_12_13 = object : Migration(12, 13) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                db.apply {
-                    execSQL("DROP TABLE IF EXISTS `spam_conversations`")
                     execSQL(
                         "CREATE TABLE IF NOT EXISTS `spam_messages` " +
                             "(`id` INTEGER NOT NULL, `address` TEXT NOT NULL, " +

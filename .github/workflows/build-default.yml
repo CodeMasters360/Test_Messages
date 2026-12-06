@@ -1,11 +1,26 @@
-name: Build APKs and publish Release
+name: Build default app (personal builder)
 
-# Manual workflow: press "Run workflow" and, once the APKs are built, a brand new
-# GitHub Release is created on this repository with the signed APK files attached.
-# No tag and no version bump is needed, every run creates its own release (build-<run number>).
+# PERSONAL builder, it is not part of any pull request.
+# Builds the code of any branch, tag or commit exactly as it is, with the default app name and application id.
+# Run it from the Actions tab: "Run workflow", then choose the branch, tag or commit to build.
+# Every run publishes a brand new GitHub Release (tag default-<run number>) with the signed APK files,
+# no tag or version bump is needed.
 on:
   workflow_dispatch:
     inputs:
+      ref:
+        description: "Branch, tag or commit to build"
+        type: string
+        required: true
+        default: main
+      flavor:
+        description: "Flavor to build (foss and gplay only differ in the donate / rate prompts)"
+        type: choice
+        options:
+          - foss
+          - gplay
+          - both
+        default: foss
       prerelease:
         description: "Mark the release as a pre-release"
         type: boolean
@@ -17,7 +32,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-release-${{ github.ref }}
+  group: default-${{ inputs.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -33,10 +48,15 @@ jobs:
       SIGNING_KEY_ALIAS_SECRET: ${{ secrets.SIGNING_KEY_ALIAS }}
       SIGNING_KEY_PASSWORD_SECRET: ${{ secrets.SIGNING_KEY_PASSWORD }}
       GH_TOKEN: ${{ github.token }}
+      BUILD_REF: ${{ inputs.ref }}
+      BUILD_FLAVOR: ${{ inputs.flavor }}
+      PRERELEASE: ${{ inputs.prerelease }}
 
     steps:
-      - name: Checkout
+      - name: Checkout the code to build
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Set up JDK
         uses: actions/setup-java@v4
@@ -56,9 +76,15 @@ jobs:
           set -euo pipefail
           VERSION_NAME=$(grep -E '^VERSION_NAME=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
           VERSION_CODE=$(grep -E '^VERSION_CODE=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')
-          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
-          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
-          echo "Building version ${VERSION_NAME} (${VERSION_CODE})"
+          COMMIT_SHA=$(git rev-parse HEAD)
+          REF_SAFE=$(echo "${BUILD_REF}" | tr '/ ' '--' | tr -cd 'A-Za-z0-9._-')
+          {
+            echo "name=${VERSION_NAME}"
+            echo "code=${VERSION_CODE}"
+            echo "sha=${COMMIT_SHA}"
+            echo "ref_safe=${REF_SAFE}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building ${BUILD_REF} (${COMMIT_SHA}) version ${VERSION_NAME} (${VERSION_CODE})"
 
       # ---- Signing -------------------------------------------------------------------------
       # Preferred: add these 4 repository secrets once (Settings > Secrets and variables >
@@ -97,7 +123,7 @@ jobs:
                 -keystore "${GEN_DIR}/release.jks" -storetype PKCS12 \
                 -alias release -keyalg RSA -keysize 4096 -validity 36500 \
                 -storepass "${GEN_PASS}" -keypass "${GEN_PASS}" \
-                -dname "CN=Messages Shield, O=Personal, C=US"
+                -dname "CN=Personal build, O=Personal, C=US"
               echo -n "${GEN_PASS}" > "${GEN_DIR}/password.txt"
             fi
             cp "${GEN_DIR}/release.jks" "${KS_FILE}"
@@ -116,18 +142,25 @@ jobs:
           } >> "$GITHUB_ENV"
 
       # ---- Build ---------------------------------------------------------------------------
-      - name: Build release APKs (foss + gplay)
+      - name: Build release APKs
         run: |
           # the executable bit is lost when files are uploaded through the browser / a zip
           chmod +x ./gradlew
 
           # Room exports its database schema to the same file (app/schemas/...) for every flavor.
-          # Building foss and gplay at the same time makes two KSP tasks write that file at once
-          # and corrupts it ("Unexpected JSON token ... EOF"), so the flavors are built one after
-          # the other and no tasks run in parallel.
+          # Building two flavors at the same time makes two KSP tasks write that file at once and
+          # corrupts it ("Unexpected JSON token ... EOF"), so the flavors are built one after the
+          # other and no tasks run in parallel.
           rm -rf app/schemas
 
-          for flavor in Foss Gplay; do
+          case "${BUILD_FLAVOR}" in
+            foss) FLAVORS="Foss" ;;
+            gplay) FLAVORS="Gplay" ;;
+            both) FLAVORS="Foss Gplay" ;;
+            *) echo "::error::Unknown flavor ${BUILD_FLAVOR}"; exit 1 ;;
+          esac
+
+          for flavor in ${FLAVORS}; do
             ./gradlew --no-daemon --no-parallel --stacktrace \
               "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" \
               "-Pkotlin.daemon.jvmargs=-Xmx2g" \
@@ -135,13 +168,12 @@ jobs:
           done
 
       - name: Collect and verify APKs
-        id: apks
         run: |
           set -euo pipefail
           mkdir -p dist
           while IFS= read -r apk; do
             flavor=$(echo "${apk}" | sed -E 's#.*/outputs/apk/([^/]+)/release/.*#\1#')
-            out="dist/MessagesShield-${{ steps.version.outputs.name }}-spam-build${{ github.run_number }}-${flavor}.apk"
+            out="dist/Messages-${{ steps.version.outputs.name }}-${{ steps.version.outputs.ref_safe }}-${flavor}.apk"
             cp "${apk}" "${out}"
           done < <(find app/build/outputs/apk -type f -name '*.apk' -path '*/release/*' | sort)
 
@@ -165,29 +197,28 @@ jobs:
       - name: Upload APKs as workflow artifact (backup)
         uses: actions/upload-artifact@v4
         with:
-          name: apks-build-${{ github.run_number }}
+          name: apks-default-${{ github.run_number }}
           path: dist/*.apk
           if-no-files-found: error
 
       # ---- Release -------------------------------------------------------------------------
       - name: Create GitHub Release
         env:
-          TAG: build-${{ github.run_number }}
+          TAG: default-${{ github.run_number }}
           VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          COMMIT_SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
 
           {
-            echo "Messages Shield ${VERSION_NAME} (${VERSION_CODE}): Fossify Messages with a Spam folder."
+            echo "Messages (default) ${VERSION_NAME} (${VERSION_CODE})"
             echo
-            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Built from: ${BUILD_REF} (${COMMIT_SHA})"
             echo "- Workflow run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "- Built on: $(date -u '+%Y-%m-%d %H:%M UTC')"
             echo
-            echo "Files: \`foss\` is the regular F-Droid style build, \`gplay\` is the Google Play flavor."
-            echo "This app has its own application id (org.fossify.messages.shield), so it installs next to the official Fossify Messages without replacing it. Set it as the default SMS app to use it."
+            echo "This build has the default application id (org.fossify.messages) but is signed with a different key than the official app, so uninstall the official Fossify Messages before installing it."
             echo
             echo "SHA-256:"
             echo '```'
@@ -198,15 +229,15 @@ jobs:
           # make sure re-running the same run never fails because the release/tag already exists
           gh release delete "${TAG}" --repo "${GITHUB_REPOSITORY}" --cleanup-tag --yes 2>/dev/null || true
 
-          FLAGS=(--latest)
+          FLAGS=(--latest=false)
           if [ "${PRERELEASE}" = "true" ]; then
             FLAGS=(--prerelease)
           fi
 
           gh release create "${TAG}" dist/*.apk dist/SHA256SUMS.txt \
             --repo "${GITHUB_REPOSITORY}" \
-            --target "${GITHUB_SHA}" \
-            --title "Messages Shield ${VERSION_NAME} (build ${GITHUB_RUN_NUMBER})" \
+            --target "${COMMIT_SHA}" \
+            --title "Messages (default) ${VERSION_NAME} - ${BUILD_REF} (build ${GITHUB_RUN_NUMBER})" \
             --notes-file release-notes.md \
             "${FLAGS[@]}"
 

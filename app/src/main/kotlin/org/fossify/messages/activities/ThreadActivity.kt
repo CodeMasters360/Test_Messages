@@ -53,7 +53,6 @@ import com.google.gson.reflect.TypeToken
 import org.fossify.commons.dialogs.ConfirmationDialog
 import org.fossify.commons.dialogs.PermissionRequiredDialog
 import org.fossify.commons.dialogs.RadioGroupDialog
-import org.fossify.commons.extensions.addBlockedNumber
 import org.fossify.commons.extensions.applyColorFilter
 import org.fossify.commons.extensions.beGone
 import org.fossify.commons.extensions.beVisible
@@ -115,6 +114,7 @@ import org.fossify.messages.dialogs.GroupMessageSendDialog
 import org.fossify.messages.dialogs.InvalidNumberDialog
 import org.fossify.messages.dialogs.RenameConversationDialog
 import org.fossify.messages.dialogs.ScheduleMessageDialog
+import org.fossify.messages.extensions.addBlockedSender
 import org.fossify.messages.extensions.clearExpiredScheduledMessages
 import org.fossify.messages.extensions.config
 import org.fossify.messages.extensions.conversationsDB
@@ -145,6 +145,7 @@ import org.fossify.messages.extensions.markThreadMessagesUnread
 import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.moveMessageToRecycleBin
 import org.fossify.messages.extensions.onScroll
+import org.fossify.messages.extensions.removeBlockedSender
 import org.fossify.messages.extensions.removeDiacriticsIfNeeded
 import org.fossify.messages.extensions.renameConversation
 import org.fossify.messages.extensions.restoreAllMessagesFromRecycleBinForConversation
@@ -173,6 +174,7 @@ import org.fossify.messages.helpers.PICK_SAVE_DIR_INTENT
 import org.fossify.messages.helpers.PICK_SAVE_FILE_INTENT
 import org.fossify.messages.helpers.PICK_VIDEO_INTENT
 import org.fossify.messages.helpers.SEARCHED_MESSAGE_ID
+import org.fossify.messages.helpers.SpamFilter
 import org.fossify.messages.helpers.THREAD_ATTACHMENT_URI
 import org.fossify.messages.helpers.THREAD_ATTACHMENT_URIS
 import org.fossify.messages.helpers.THREAD_ID
@@ -1183,9 +1185,7 @@ class ThreadActivity : SimpleActivity() {
         }
 
         ensureBackgroundThread {
-            val blockedNumbers = getBlockedNumbers()
-            val isBlocked = blockedNumbers.isNotEmpty() &&
-                numbers.all { isNumberBlocked(it, blockedNumbers) }
+            val isBlocked = numbers.all { SpamFilter.isSenderBlocked(this, it) }
             if (isBlocked != isConversationBlocked) {
                 isConversationBlocked = isBlocked
                 runOnUiThread {
@@ -1199,11 +1199,17 @@ class ThreadActivity : SimpleActivity() {
         val numbers = participants.getAddresses()
         ensureBackgroundThread {
             runCatching {
-                val blockedNumbers = getBlockedNumbers()
+                val appEntries = config.blockedSenders
+                val systemEntries = getBlockedNumbers()
                 numbers.forEach { number ->
-                    // the blocked entry can be written differently than the address of the
-                    // conversation (e.g. 0912... and +98912...), so match them like the block check does
-                    blockedNumbers
+                    // an entry can be written differently than the address of the conversation
+                    // (e.g. 0912... and +98912...), so entries are matched like the spam check does
+                    appEntries
+                        .filter { SpamFilter.isInBlockedList(number, listOf(it)) }
+                        .forEach { removeBlockedSender(it) }
+
+                    // the number may also have been blocked in the system list earlier
+                    systemEntries
                         .filter { isNumberBlocked(number, arrayListOf(it)) }
                         .forEach { deleteBlockedNumber(it.number) }
                 }
@@ -1231,7 +1237,9 @@ class ThreadActivity : SimpleActivity() {
         ConfirmationDialog(this, question) {
             ensureBackgroundThread {
                 numbers.forEach {
-                    addBlockedNumber(it)
+                    // The app's own list, not the system one: Android discards the texts of the
+                    // numbers in the system list, so they could never reach the Spam folder.
+                    addBlockedSender(it)
                 }
                 refreshConversations()
                 finish()
