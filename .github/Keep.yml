@@ -1,0 +1,51 @@
+name: Keep One Workflow and Delete Others
+
+on:
+  workflow_dispatch:
+    inputs:
+      safe_workflow:
+        description: 'The YAML file name or workflow name to KEEP (e.g., main.yml)'
+        required: true
+        type: string
+        default: 'main.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  purge-others:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete other workflow runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SAFE_WORKFLOW: ${{ inputs.safe_workflow }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          echo "Safe workflow to preserve: $SAFE_WORKFLOW"
+          echo "Current run ID (protected from deletion): $CURRENT_RUN_ID"
+
+          # Fetch all runs and select only those that do NOT match the safe workflow and are NOT the current execution
+          RUNS_TO_DELETE=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" --paginate | jq -r \
+            --arg safe "$SAFE_WORKFLOW" \
+            --argjson current "$CURRENT_RUN_ID" \
+            '.workflow_runs[] | select((.path | endswith("/" + $safe) | not) and (.name != $safe) and (.id != $current)) | .id')
+
+          if [ -z "$RUNS_TO_DELETE" ]; then
+            echo "No runs found to delete. The history is already clean!"
+            exit 0
+          fi
+
+          # Convert output to array
+          readarray -t DELETE_ARRAY <<< "$RUNS_TO_DELETE"
+          TOTAL=${#DELETE_ARRAY[@]}
+          echo "Total runs to delete: $TOTAL"
+
+          for RUN_ID in "${DELETE_ARRAY[@]}"; do
+            [ -z "$RUN_ID" ] && continue
+            echo "Deleting Run ID: $RUN_ID"
+            gh api --method DELETE "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --silent || true
+          done
+
+          echo "Done! Only runs belonging to '$SAFE_WORKFLOW' were kept."
