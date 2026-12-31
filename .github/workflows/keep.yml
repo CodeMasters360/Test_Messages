@@ -1,51 +1,88 @@
-name: Keep One Workflow and Delete Others
+name: Safe Keep Specific Workflows
 
 on:
   workflow_dispatch:
     inputs:
-      safe_workflow:
-        description: 'The YAML file name or workflow name to KEEP (e.g., main.yml)'
+      keep_workflows:
+        description: 'Workflows/files to KEEP (comma-separated, e.g., main.yml, deploy.yml)'
         required: true
         type: string
         default: 'main.yml'
+      dry_run:
+        description: 'Dry run mode (Simulate only, do not delete anything)'
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   actions: write
   contents: read
 
 jobs:
-  purge-others:
+  purge:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete other workflow runs
+      - name: Safely Delete Other Workflow Runs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SAFE_WORKFLOW: ${{ inputs.safe_workflow }}
+          RAW_KEEP_LIST: ${{ inputs.keep_workflows }}
+          DRY_RUN: ${{ inputs.dry_run }}
           CURRENT_RUN_ID: ${{ github.run_id }}
         run: |
-          echo "Safe workflow to preserve: $SAFE_WORKFLOW"
-          echo "Current run ID (protected from deletion): $CURRENT_RUN_ID"
+          echo "=== EXECUTION SETTINGS ==="
+          echo "Dry Run Mode: $DRY_RUN"
+          echo "Raw Keep List: $RAW_KEEP_LIST"
+          echo "=========================="
 
-          # Fetch all runs and select only those that do NOT match the safe workflow and are NOT the current execution
-          RUNS_TO_DELETE=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" --paginate | jq -r \
-            --arg safe "$SAFE_WORKFLOW" \
-            --argjson current "$CURRENT_RUN_ID" \
-            '.workflow_runs[] | select((.path | endswith("/" + $safe) | not) and (.name != $safe) and (.id != $current)) | .id')
+          # Split input string by comma and trim extra whitespace
+          IFS=',' read -ra SAFE_ITEMS <<< "$RAW_KEEP_LIST"
+          for i in "${!SAFE_ITEMS[@]}"; do
+            SAFE_ITEMS[$i]=$(echo "${SAFE_ITEMS[$i]}" | xargs)
+            echo "Safe Target [$i]: '${SAFE_ITEMS[$i]}'"
+          done
 
-          if [ -z "$RUNS_TO_DELETE" ]; then
-            echo "No runs found to delete. The history is already clean!"
+          # Fetch all workflow runs from GitHub API
+          RUNS_JSON=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs?per_page=100" --paginate | jq -c '.workflow_runs[]')
+
+          if [ -z "$RUNS_JSON" ]; then
+            echo "No workflow runs found in this repository."
             exit 0
           fi
 
-          # Convert output to array
-          readarray -t DELETE_ARRAY <<< "$RUNS_TO_DELETE"
-          TOTAL=${#DELETE_ARRAY[@]}
-          echo "Total runs to delete: $TOTAL"
+          echo ""
+          echo "=== PROCESSING RUNS ==="
 
-          for RUN_ID in "${DELETE_ARRAY[@]}"; do
-            [ -z "$RUN_ID" ] && continue
-            echo "Deleting Run ID: $RUN_ID"
-            gh api --method DELETE "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --silent || true
-          done
+          while IFS= read -r run; do
+            RUN_ID=$(echo "$run" | jq -r '.id')
+            RUN_PATH=$(echo "$run" | jq -r '.path')
+            RUN_NAME=$(echo "$run" | jq -r '.name')
 
-          echo "Done! Only runs belonging to '$SAFE_WORKFLOW' were kept."
+            # Never delete the currently active workflow run
+            if [ "$RUN_ID" -eq "$CURRENT_RUN_ID" ]; then
+              continue
+            fi
+
+            SHOULD_KEEP=false
+
+            # Check if this run matches ANY of the safe targets
+            for SAFE in "${SAFE_ITEMS[@]}"; do
+              if [[ "$RUN_PATH" == *"/$SAFE" ]] || [[ "$RUN_NAME" == "$SAFE" ]] || [[ "$RUN_PATH" == "$SAFE" ]]; then
+                SHOULD_KEEP=true
+                break
+              fi
+            done
+
+            if [ "$SHOULD_KEEP" = true ]; then
+              echo "[KEEP] Workflow: '$RUN_NAME' | File: '$RUN_PATH' | ID: $RUN_ID"
+            else
+              if [ "$DRY_RUN" = true ]; then
+                echo "[DRY-RUN - WOULD DELETE] Workflow: '$RUN_NAME' | File: '$RUN_PATH' | ID: $RUN_ID"
+              else
+                echo "[DELETING] Workflow: '$RUN_NAME' | File: '$RUN_PATH' | ID: $RUN_ID"
+                gh api --method DELETE "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --silent || true
+              fi
+            fi
+          done <<< "$RUNS_JSON"
+
+          echo ""
+          echo "Operation completed successfully."
